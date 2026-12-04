@@ -187,7 +187,7 @@
 <script>
 const $ = (s) => document.querySelector(s);
 const thread = $('#thread'), input = $('#input'), form = $('#form'), sendBtn = $('#sendBtn');
-const AUTH = 'https://chat-auth.magnol-client-demo.workers.dev';
+const AUTH = 'https://script.google.com/macros/s/AKfycbzN2J8vRn7XLlfS49A-bIMze24kdIgUmAI7DekoYBsFZwXb9RBJm7VUYXG56X57KVvD/exec';
 const HEARTBEAT_MS = 30_000;
 
 let siteUser = null, token = localStorage.getItem('chatter.token');
@@ -202,10 +202,13 @@ const esc = (t) => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>
 
 /* ---------- site login (username + password you hand out) ---------- */
 async function api(path, body) {
-  const r = await fetch(AUTH + '/' + path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  // text/plain keeps this a "simple" request, so no CORS preflight (Apps Script can't answer one).
+  const r = await fetch(AUTH, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: path, ...body }),
   });
-  return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
+  const data = await r.json().catch(() => ({}));
+  return { ok: data.status === 200, status: data.status, data };
 }
 
 function lock(msg = '') {

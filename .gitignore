@@ -2,3 +2,6 @@ worker/users.json
 worker/.wrangler/
 node_modules/
 .DS_Store
+gas/config.json
+gas/.clasp.json
+gas/users.json
