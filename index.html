@@ -324,7 +324,7 @@ function renderThread() {
     const signedIn = puter.auth.isSignedIn();
     thread.innerHTML = `<div class="empty">
       <h1>What can I help with?</h1>
-      <p>${signedIn ? 'Ask anything.' : 'One last step: connect the AI with a free Puter account (one time per browser).'}</p>
+      <p>${signedIn ? 'Ask anything.' : 'One last step: connect the AI with a free Puter account (one time per browser).<br><small>On a school or work computer, skip “Sign in with Google”: choose <b>Create account</b> and use a username, email and password instead.</small>'}</p>
       ${signedIn ? `<div class="chips">
         <button class="chip">Explain black holes simply</button>
         <button class="chip">Help me write an email</button>
