@@ -102,6 +102,33 @@
   .foot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
   .primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 11px 20px; font-weight: 600; }
 
+  .ai-status { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .ai-status .ok { color: var(--accent); }
+  .ghost { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 5px 10px; font-size: 13px; }
+  .ghost:hover { background: var(--panel-2); }
+
+  #gate {
+    position: fixed; inset: 0; z-index: 50; background: var(--bg);
+    display: grid; place-items: center; padding: 20px;
+  }
+  #gate[hidden] { display: none; }
+  .gate-card {
+    width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 16px; padding: 28px;
+  }
+  .gate-card .brand { padding: 0 0 18px; }
+  .gate-card h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+  .gate-card p { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
+  .gate-card label { display: block; font-size: 13px; color: var(--muted); margin: 0 0 6px; }
+  .gate-card input {
+    width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; margin: 0 0 14px; outline: none;
+  }
+  .gate-card input:focus { border-color: var(--accent); }
+  .gate-card .primary { width: 100%; margin-top: 4px; }
+  .gate-card .primary:disabled { opacity: .6; cursor: default; }
+  #gateMsg { color: #f87171; font-size: 14px; min-height: 20px; margin: 0 0 10px; }
+
   @media (max-width: 760px) {
     aside { position: fixed; inset: 0 auto 0 0; z-index: 10; transform: translateX(-100%); transition: transform .2s ease-out; }
     aside.open { transform: none; box-shadow: 0 0 40px rgba(0,0,0,.4); }
@@ -110,6 +137,20 @@
 </style>
 </head>
 <body>
+<div id="gate">
+  <form class="gate-card" id="gateForm">
+    <div class="brand"><span class="dot"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 3h10M2 7h7M2 11h4" stroke="white" stroke-width="2" stroke-linecap="round"/></svg></span>Chatter</div>
+    <h2>Sign in</h2>
+    <p>Use the username and password you were given.</p>
+    <label for="gUser">Username</label>
+    <input id="gUser" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="gPass">Password</label>
+    <input id="gPass" type="password" autocomplete="current-password" required>
+    <div id="gateMsg" role="alert"></div>
+    <button class="primary" id="gateBtn" type="submit">Sign in</button>
+  </form>
+</div>
+
 <aside id="sidebar">
   <div class="brand"><span class="dot"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 3h10M2 7h7M2 11h4" stroke="white" stroke-width="2" stroke-linecap="round"/></svg></span>Chatter</div>
   <button class="new-chat" id="newChat">＋ New chat</button>
@@ -127,6 +168,7 @@
       <option value="gpt-4o">GPT-4o</option>
     </select>
     <span class="spacer"></span>
+    <span class="ai-status" id="aiStatus"></span>
   </header>
 
   <div id="messages"><div class="wrap" id="thread"></div></div>
@@ -145,9 +187,12 @@
 <script>
 const $ = (s) => document.querySelector(s);
 const thread = $('#thread'), input = $('#input'), form = $('#form'), sendBtn = $('#sendBtn');
-const STORE = 'chatter.chats.v1';
+const AUTH = 'https://chat-auth.magnol-client-demo.workers.dev';
+const HEARTBEAT_MS = 30_000;
 
-let chats = JSON.parse(localStorage.getItem(STORE) || '[]');
+let siteUser = null, token = localStorage.getItem('chatter.token');
+let heartbeat = null;
+let STORE = '', chats = [];
 let current = null;
 let busy = false;
 
@@ -155,25 +200,92 @@ const save = () => localStorage.setItem(STORE, JSON.stringify(chats));
 const md = (t) => DOMPurify.sanitize(marked.parse(t || ''));
 const esc = (t) => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-async function renderAccount() {
-  const box = $('#account');
+/* ---------- site login (username + password you hand out) ---------- */
+async function api(path, body) {
+  const r = await fetch(AUTH + '/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
+}
+
+function lock(msg = '') {
+  clearInterval(heartbeat); heartbeat = null;
+  token = null; siteUser = null; localStorage.removeItem('chatter.token');
+  current = null; chats = [];
+  $('#gateMsg').textContent = msg;
+  $('#gPass').value = '';
+  $('#gate').hidden = false;
+  $('#gUser').focus();
+}
+
+function unlock(username) {
+  siteUser = username;
+  STORE = 'chatter.chats.v1.' + username;
+  chats = JSON.parse(localStorage.getItem(STORE) || '[]');
+  current = null;
+  $('#gate').hidden = true;
+  clearInterval(heartbeat);
+  heartbeat = setInterval(checkSession, HEARTBEAT_MS);
+  renderAccount(); renderAI(); renderAll();
+  input.focus();
+}
+
+async function checkSession() {
+  if (!token) return false;
+  try {
+    const r = await api('ping', { token });
+    if (r.ok) return true;
+    lock(r.data.error || 'Your session ended. Please sign in again.');
+  } catch { /* offline for a moment: keep the session, try again next beat */ return true; }
+  return false;
+}
+
+$('#gateForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const btn = $('#gateBtn');
+  btn.disabled = true; btn.textContent = 'Signing in…'; $('#gateMsg').textContent = '';
+  try {
+    const r = await api('login', { username: $('#gUser').value, password: $('#gPass').value });
+    if (r.ok) { token = r.data.token; localStorage.setItem('chatter.token', token); unlock(r.data.username); }
+    else { $('#gateMsg').textContent = r.data.error || 'Could not sign in.'; $('#gPass').select(); }
+  } catch {
+    $('#gateMsg').textContent = 'Could not reach the server. Check your connection.';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Sign in';
+  }
+};
+
+async function signOutSite() {
+  const t = token;
+  lock('');
+  if (t) api('logout', { token: t }).catch(() => {});
+}
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token) checkSession(); });
+
+function renderAccount() {
+  if (!siteUser) return;
+  $('#account').innerHTML = `<div class="avatar">${esc(siteUser[0].toUpperCase())}</div>
+    <div class="who">${esc(siteUser)}<small>Signed in</small></div>
+    <button class="link-btn" id="signOut">Sign out</button>`;
+  $('#signOut').onclick = signOutSite;
+}
+
+/* ---------- AI connection (free Puter account, needed for the AI itself) ---------- */
+async function renderAI() {
+  const box = $('#aiStatus');
   if (puter.auth.isSignedIn()) {
-    let name = 'Signed in';
-    try { name = (await puter.auth.getUser()).username; } catch {}
-    box.innerHTML = `<div class="avatar">${esc(name[0].toUpperCase())}</div>
-      <div class="who">${esc(name)}<small>Puter account</small></div>
-      <button class="link-btn" id="signOut">Sign out</button>`;
-    $('#signOut').onclick = () => { puter.auth.signOut(); renderAccount(); renderThread(); };
+    box.innerHTML = `<span class="ok">●</span> AI connected
+      <button class="ghost" id="aiOut" title="Disconnect Puter">Disconnect</button>`;
+    $('#aiOut').onclick = () => { puter.auth.signOut(); renderAI(); renderThread(); };
   } else {
-    box.innerHTML = `<div class="avatar">?</div>
-      <div class="who">Not signed in<small>Free account</small></div>
-      <button class="link-btn" id="signIn">Sign in</button>`;
-    $('#signIn').onclick = signIn;
+    box.innerHTML = `<button class="ghost" id="aiIn">Connect AI</button>`;
+    $('#aiIn').onclick = signIn;
   }
 }
 async function signIn() {
   try { await puter.auth.signIn(); } catch {}
-  renderAccount(); renderThread();
+  renderAI(); renderThread();
 }
 
 function renderHistory() {
@@ -209,13 +321,13 @@ function renderThread() {
     const signedIn = puter.auth.isSignedIn();
     thread.innerHTML = `<div class="empty">
       <h1>What can I help with?</h1>
-      <p>${signedIn ? 'Ask anything.' : 'Sign in with a free Puter account to start chatting.'}</p>
+      <p>${signedIn ? 'Ask anything.' : 'One last step: connect the AI with a free Puter account (one time per browser).'}</p>
       ${signedIn ? `<div class="chips">
         <button class="chip">Explain black holes simply</button>
         <button class="chip">Help me write an email</button>
         <button class="chip">Give me a workout plan</button>
         <button class="chip">Quiz me on world capitals</button>
-      </div>` : `<button class="primary" id="bigSignIn">Sign in</button>`}
+      </div>` : `<button class="primary" id="bigSignIn">Connect AI</button>`}
     </div>`;
     thread.querySelectorAll('.chip').forEach(c => c.onclick = () => { input.value = c.textContent; send(); });
     const big = $('#bigSignIn'); if (big) big.onclick = signIn;
@@ -229,7 +341,8 @@ const scrollDown = () => { const s = $('#messages'); s.scrollTop = s.scrollHeigh
 
 async function send() {
   const text = input.value.trim();
-  if (!text || busy) return;
+  if (!text || busy || !siteUser) return;
+  if (!(await checkSession())) return;
   if (!puter.auth.isSignedIn()) { await signIn(); if (!puter.auth.isSignedIn()) return; }
 
   if (!current) {
@@ -279,8 +392,10 @@ $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
 $('#model').value = localStorage.getItem('chatter.model') || 'gpt-5-nano';
 $('#model').onchange = (e) => localStorage.setItem('chatter.model', e.target.value);
 
-renderAccount();
-renderAll();
+(async () => {
+  if (!token) return lock('');
+  if (await checkSession()) unlock(token.split('.')[0]);
+})();
 </script>
 </body>
 </html>
