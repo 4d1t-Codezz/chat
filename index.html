@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chatter</title>
+<meta name="description" content="A simple AI chat. Sign in with a free Puter account and start talking.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%2310b981'/><path d='M9 11h14M9 16h10M9 21h6' stroke='white' stroke-width='2.6' stroke-linecap='round'/></svg>">
+<script src="https://js.puter.com/v2/"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1e222b; --line: #2a2f3a;
+    --text: #e8eaee; --muted: #9aa1ad; --accent: #10b981; --accent-ink: #04130d;
+    --user: #232835;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f7f7f8; --panel: #ffffff; --panel-2: #f0f1f3; --line: #e2e4e8;
+      --text: #16181d; --muted: #5f6673; --user: #eceef2;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.6 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+  }
+  button { font: inherit; cursor: pointer; }
+
+  aside {
+    width: 260px; flex-shrink: 0; background: var(--panel);
+    border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 18px 16px 10px; font-weight: 650; font-size: 17px; }
+  .brand .dot { width: 26px; height: 26px; border-radius: 8px; background: var(--accent); display: grid; place-items: center; }
+  .new-chat {
+    margin: 8px 12px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: transparent; color: var(--text); text-align: left;
+  }
+  .new-chat:hover { background: var(--panel-2); }
+  #history { flex: 1; overflow-y: auto; padding: 6px 8px; }
+  .hist { display: flex; align-items: center; gap: 4px; width: 100%; border-radius: 8px; color: var(--text); }
+  .hist button.open {
+    flex: 1; min-width: 0; text-align: left; padding: 8px 10px; background: none; border: 0; color: inherit;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hist button.del { background: none; border: 0; color: var(--muted); padding: 6px 8px; opacity: 0; }
+  .hist:hover { background: var(--panel-2); }
+  .hist:hover button.del { opacity: 1; }
+  .hist.active { background: var(--panel-2); }
+  .account { border-top: 1px solid var(--line); padding: 12px; display: flex; align-items: center; gap: 10px; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--panel-2); display: grid; place-items: center; font-weight: 600; flex-shrink: 0; }
+  .account .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account .who small { display: block; color: var(--muted); font-size: 12px; }
+  .link-btn { background: none; border: 0; color: var(--muted); padding: 4px; }
+  .link-btn:hover { color: var(--text); }
+
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  #menuBtn { display: none; background: none; border: 0; color: var(--text); font-size: 20px; padding: 4px 8px; }
+  select {
+    font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px;
+  }
+  header .spacer { flex: 1; }
+  #messages { flex: 1; overflow-y: auto; padding: 24px 16px 8px; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  .msg { margin: 0 0 22px; display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .msg.user .bubble { background: var(--user); padding: 10px 16px; border-radius: 18px; max-width: 80%; white-space: pre-wrap; }
+  .msg.ai .bubble { width: 100%; }
+  .bubble p:first-child { margin-top: 0; }
+  .bubble p:last-child { margin-bottom: 0; }
+  .bubble pre { background: var(--panel-2); border: 1px solid var(--line); padding: 12px; border-radius: 10px; overflow-x: auto; }
+  .bubble code { font: 13px ui-monospace, Menlo, monospace; }
+  .bubble :not(pre) > code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+  .bubble.error { color: #f87171; }
+  .typing::after { content: "▍"; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .empty { text-align: center; margin-top: 18vh; }
+  .empty h1 { font-size: 28px; font-weight: 600; margin: 0 0 8px; }
+  .empty p { color: var(--muted); margin: 0 0 24px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .chip { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 8px 14px; }
+  .chip:hover { background: var(--panel-2); }
+
+  form { padding: 8px 16px 18px; }
+  .composer {
+    max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 8px 8px 8px 18px;
+  }
+  textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; max-height: 200px; padding: 6px 0; }
+  #sendBtn {
+    width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  #sendBtn:disabled { opacity: .4; cursor: default; }
+  .foot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 11px 20px; font-weight: 600; }
+
+  @media (max-width: 760px) {
+    aside { position: fixed; inset: 0 auto 0 0; z-index: 10; transform: translateX(-100%); transition: transform .2s ease-out; }
+    aside.open { transform: none; box-shadow: 0 0 40px rgba(0,0,0,.4); }
+    #menuBtn { display: block; }
+  }
+</style>
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand"><span class="dot"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 3h10M2 7h7M2 11h4" stroke="white" stroke-width="2" stroke-linecap="round"/></svg></span>Chatter</div>
+  <button class="new-chat" id="newChat">＋ New chat</button>
+  <div id="history"></div>
+  <div class="account" id="account"></div>
+</aside>
+
+<main>
+  <header>
+    <button id="menuBtn" aria-label="Menu">☰</button>
+    <select id="model" aria-label="Model">
+      <option value="gpt-5-nano">GPT-5 nano (fast)</option>
+      <option value="gpt-5-mini">GPT-5 mini</option>
+      <option value="gpt-5">GPT-5</option>
+      <option value="gpt-4o">GPT-4o</option>
+    </select>
+    <span class="spacer"></span>
+  </header>
+
+  <div id="messages"><div class="wrap" id="thread"></div></div>
+
+  <form id="form">
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="Message Chatter"></textarea>
+      <button id="sendBtn" type="submit" aria-label="Send">
+        <svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+    <div class="foot">AI can make mistakes. Powered by Puter.</div>
+  </form>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const thread = $('#thread'), input = $('#input'), form = $('#form'), sendBtn = $('#sendBtn');
+const STORE = 'chatter.chats.v1';
+
+let chats = JSON.parse(localStorage.getItem(STORE) || '[]');
+let current = null;
+let busy = false;
+
+const save = () => localStorage.setItem(STORE, JSON.stringify(chats));
+const md = (t) => DOMPurify.sanitize(marked.parse(t || ''));
+const esc = (t) => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function renderAccount() {
+  const box = $('#account');
+  if (puter.auth.isSignedIn()) {
+    let name = 'Signed in';
+    try { name = (await puter.auth.getUser()).username; } catch {}
+    box.innerHTML = `<div class="avatar">${esc(name[0].toUpperCase())}</div>
+      <div class="who">${esc(name)}<small>Puter account</small></div>
+      <button class="link-btn" id="signOut">Sign out</button>`;
+    $('#signOut').onclick = () => { puter.auth.signOut(); renderAccount(); renderThread(); };
+  } else {
+    box.innerHTML = `<div class="avatar">?</div>
+      <div class="who">Not signed in<small>Free account</small></div>
+      <button class="link-btn" id="signIn">Sign in</button>`;
+    $('#signIn').onclick = signIn;
+  }
+}
+async function signIn() {
+  try { await puter.auth.signIn(); } catch {}
+  renderAccount(); renderThread();
+}
+
+function renderHistory() {
+  const h = $('#history');
+  h.innerHTML = '';
+  chats.slice().reverse().forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'hist' + (current && c.id === current.id ? ' active' : '');
+    row.innerHTML = `<button class="open">${esc(c.title)}</button><button class="del" aria-label="Delete">✕</button>`;
+    row.querySelector('.open').onclick = () => { current = c; renderAll(); $('#sidebar').classList.remove('open'); };
+    row.querySelector('.del').onclick = () => {
+      chats = chats.filter(x => x.id !== c.id); save();
+      if (current && current.id === c.id) current = null;
+      renderAll();
+    };
+    h.appendChild(row);
+  });
+}
+
+function bubble(role, content) {
+  const m = document.createElement('div');
+  m.className = 'msg ' + (role === 'user' ? 'user' : 'ai');
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  if (role === 'user') b.textContent = content; else b.innerHTML = md(content);
+  m.appendChild(b);
+  thread.appendChild(m);
+  return b;
+}
+function renderThread() {
+  thread.innerHTML = '';
+  if (!current || !current.messages.length) {
+    const signedIn = puter.auth.isSignedIn();
+    thread.innerHTML = `<div class="empty">
+      <h1>What can I help with?</h1>
+      <p>${signedIn ? 'Ask anything.' : 'Sign in with a free Puter account to start chatting.'}</p>
+      ${signedIn ? `<div class="chips">
+        <button class="chip">Explain black holes simply</button>
+        <button class="chip">Help me write an email</button>
+        <button class="chip">Give me a workout plan</button>
+        <button class="chip">Quiz me on world capitals</button>
+      </div>` : `<button class="primary" id="bigSignIn">Sign in</button>`}
+    </div>`;
+    thread.querySelectorAll('.chip').forEach(c => c.onclick = () => { input.value = c.textContent; send(); });
+    const big = $('#bigSignIn'); if (big) big.onclick = signIn;
+    return;
+  }
+  current.messages.forEach(m => bubble(m.role, m.content));
+  scrollDown();
+}
+function renderAll() { renderHistory(); renderThread(); }
+const scrollDown = () => { const s = $('#messages'); s.scrollTop = s.scrollHeight; };
+
+async function send() {
+  const text = input.value.trim();
+  if (!text || busy) return;
+  if (!puter.auth.isSignedIn()) { await signIn(); if (!puter.auth.isSignedIn()) return; }
+
+  if (!current) {
+    current = { id: Date.now().toString(36), title: text.slice(0, 40), messages: [] };
+    chats.push(current);
+  }
+  if (!current.messages.length) thread.innerHTML = '';
+  current.messages.push({ role: 'user', content: text });
+  save(); renderHistory();
+  bubble('user', text);
+  input.value = ''; autosize();
+
+  busy = true; sendBtn.disabled = true;
+  const out = bubble('assistant', '');
+  out.classList.add('typing');
+  scrollDown();
+
+  let reply = '';
+  try {
+    const stream = await puter.ai.chat(
+      current.messages.map(m => ({ role: m.role, content: m.content })),
+      { model: $('#model').value, stream: true }
+    );
+    for await (const part of stream) {
+      if (part?.text) { reply += part.text; out.innerHTML = md(reply); scrollDown(); }
+    }
+    current.messages.push({ role: 'assistant', content: reply || '(no response)' });
+    save();
+  } catch (e) {
+    out.classList.add('error');
+    out.textContent = 'Something went wrong: ' + (e?.error?.message || e?.message || 'unknown error');
+  } finally {
+    out.classList.remove('typing');
+    busy = false; sendBtn.disabled = false; input.focus();
+  }
+}
+
+form.onsubmit = (e) => { e.preventDefault(); send(); };
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+function autosize() { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; }
+input.addEventListener('input', autosize);
+
+$('#newChat').onclick = () => { current = null; renderAll(); input.focus(); $('#sidebar').classList.remove('open'); };
+$('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
+$('#model').value = localStorage.getItem('chatter.model') || 'gpt-5-nano';
+$('#model').onchange = (e) => localStorage.setItem('chatter.model', e.target.value);
+
+renderAccount();
+renderAll();
+</script>
+</body>
+</html>
