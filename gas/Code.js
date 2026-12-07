@@ -3,7 +3,7 @@
 //   hash = base64(sha256^1000(salt + password)), made by ../worker/users.mjs.
 // One script lock wraps every request, so "one device per account" can't race.
 
-var TTL_MS = 90000;          // no heartbeat for 90s = account free again
+var TTL_MS = 90000;          // no heartbeat for 90s = session expired
 var MAX_FAILS = 5;
 var LOCKOUT_MS = 5 * 60000;
 var ITER = 1000;
@@ -50,10 +50,7 @@ function login(b) {
   }
   props().deleteProperty('fail:' + name);
 
-  var sess = getJSON('sess:' + name, null);
-  if (sess && now - sess.lastSeen < TTL_MS) {
-    return { status: 409, error: 'This account is already in use on another device. Sign out there first, or wait a minute after it closes.' };
-  }
+  // Newest sign-in wins: any other device on this account is signed out on its next check.
   var token = name + '.' + Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   setJSON('sess:' + name, { token: token, lastSeen: now });
   return { status: 200, token: token, username: name };
@@ -65,7 +62,10 @@ function ping(b) {
   if (!users()[name]) return { status: 401, error: 'Signed out.' };
   var sess = getJSON('sess:' + name, null);
   var now = Date.now();
-  if (!sess || sess.token !== token || now - sess.lastSeen >= TTL_MS) {
+  if (sess && sess.token !== token) {
+    return { status: 401, error: 'You were signed out because this account was signed in on another device.' };
+  }
+  if (!sess || now - sess.lastSeen >= TTL_MS) {
     return { status: 401, error: 'Your session ended. Please sign in again.' };
   }
   sess.lastSeen = now;
